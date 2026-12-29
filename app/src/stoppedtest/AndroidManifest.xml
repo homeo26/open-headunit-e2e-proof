@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test build installs next to the official app, so it declares its own copy of the permission. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <permission
+        android:name="com.andrerinas.headunitrevived.permission.NAVIGATION_UPDATE"
+        tools:node="remove" />
+
+    <permission
+        android:name="${applicationId}.permission.NAVIGATION_UPDATE"
+        android:protectionLevel="signature" />
+</manifest>

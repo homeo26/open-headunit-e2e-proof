@@ -1,0 +1,111 @@
+name: E2E on Android emulator
+
+on:
+  push:
+    branches: [upstream-pr-e2e]
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: setup (look at the first screens) or full (control, then test mode)
+        required: true
+        default: youtube
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: Run the stopped-car test on an Android emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The emulator needs about 7.4 GB free for its data partition.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/lib/android/sdk/ndk
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
+      - name: Install platform-tools
+        run: sdkmanager "platform-tools"
+
+      - name: Download the test APKs built for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/apks
+          gh release download e2e-assets --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir /tmp/apks --clobber
+          gh release download e2e-assets --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir /tmp/apks --clobber
+          ls -la /tmp/apks
+          sha256sum /tmp/apks/*
+
+      - name: Install OCR for the projected screen
+        run: pip install --quiet rapidocr_onnxruntime opencv-python-headless
+
+      # YouTube asks a datacenter IP to sign in ("confirm you're not a bot"), so the emulator's
+      # traffic leaves through Cloudflare WARP instead of the runner's own address.
+      - name: Install Cloudflare WARP
+        if: ${{ github.event.inputs.stage == 'youtube' || github.event.inputs.stage == '' || github.event_name == 'push' }}
+        continue-on-error: true
+        run: |
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq cloudflare-warp
+          for i in 1 2 3 4 5 6; do warp-cli --accept-tos status && break; sleep 5; done
+          warp-cli --accept-tos registration new
+          # Connected later by tools/e2e/run.sh, once the emulator is up: the emulator runner's
+          # SDK downloads fail through WARP. The emulator uses public DNS servers, because the
+          # runner's own resolver (Azure's) cannot be reached through WARP.
+          warp-cli --accept-tos status
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm
+
+      - name: Run the emulator test
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OUT: /tmp/e2e-out
+          APK_DIR: /tmp/apks
+          OHU_APK_NAME: OpenHeadunitTest-upstream.apk
+          E2E_STAGE: ${{ github.event.inputs.stage || 'youtube' }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: true
+          disable-animations: false
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -memory 4096 -dns-server 1.1.1.1,1.0.0.1
+          script: |
+            adb wait-for-device
+            adb shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'
+            bash tools/e2e/run.sh
+
+      - name: Upload screenshots, recordings and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ github.event.inputs.stage || 'youtube' }}-${{ github.run_id }}
+          path: /tmp/e2e-out
+          if-no-files-found: warn

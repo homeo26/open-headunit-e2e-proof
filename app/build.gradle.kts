@@ -196,6 +196,21 @@ android {
         getByName("debug") {
             // debugging setup
         }
+
+        // Release build of the report-stopped test mode, installable next to the official app.
+        create("stoppedtest") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".stoppedtest"
+            versionNameSuffix = "-stoppedtest"
+            matchingFallbacks += listOf("release")
+            val storePath = System.getenv("TESTSTOPPED_STORE_FILE")
+            signingConfig = if (storePath != null) signingConfigs.create("stoppedtest") {
+                storeFile = file(storePath)
+                storePassword = System.getenv("TESTSTOPPED_STORE_PASSWORD")
+                keyAlias = "teststopped"
+                keyPassword = System.getenv("TESTSTOPPED_STORE_PASSWORD")
+            } else signingConfigs.getByName("debug")
+        }
     }
 
     packaging {
