@@ -437,6 +437,13 @@ warp_connect() {
 }
 
 # Bring the emulator's network down and up, so it picks up the host's new routes and DNS.
+reset_guest_wifi() {
+  shell "svc wifi disable; svc data disable" >/dev/null 2>&1 || true
+  sleep 3
+  shell "svc wifi enable; svc data enable" >/dev/null 2>&1 || true
+  sleep 10
+}
+
 reset_guest_network() {
   shell "cmd connectivity airplane-mode enable" >/dev/null 2>&1 || true
   sleep 3
@@ -775,30 +782,30 @@ switch_state() {
 }
 
 show_test_switch() {
-  local want=$1 state
-  mark "Head unit app Open Headunit Test: Settings"
-  start_activity "$OHU/com.andrerinas.openheadunit.main.SettingsActivity" >/dev/null
-  sleep 5
-  if tap_rid settingsSearchButton; then
-    sleep 2
-    tap_rid settingsSearch || true
-    sleep 1
-    shell input text "test%smode"
+  local want=$1 state i found=0
+  mark "Head unit: the Open Headunit Test app"
+  start_activity "$OHU/com.andrerinas.openheadunit.main.MainActivity" >/dev/null
+  sleep 8
+  screenshot "$CUR_PHASE-ohu-home"
+  mark "Head unit: Open Headunit Test > Settings, searched for the test mode switch"
+  # The app's own way to land on one row (SettingsActivity.EXTRA_SEARCH_QUERY).
+  shell "am start -n $OHU/com.andrerinas.openheadunit.main.SettingsActivity --es extra_search_query 'Test mode'" >> "$OUT/am-start.log" 2>&1
+  for i in $(seq 1 12); do
     sleep 3
-    if shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
-      shell input keyevent KEYCODE_BACK
-      sleep 2
-    fi
-  fi
+    if has_text "report the car as stopped"; then found=1; break; fi
+  done
   screenshot "$CUR_PHASE-switch-found"
+  a logcat -d -v time > "$OUT/$CUR_PHASE-settings-logcat.log" 2>&1 || true
+  [ "$found" = 1 ] || log "the switch row did not show in Settings"
   state=$(switch_state)
   if [ "$state" = true ]; then
-    mark "Settings > Navigation > Test mode: report the car as stopped is ON"
+    mark "Test mode: report the car as stopped is ON"
   else
-    mark "Settings > Navigation > Test mode: report the car as stopped is OFF"
+    mark "Test mode: report the car as stopped is OFF"
   fi
   if [ "$want" = on ] && [ "$state" != true ]; then
-    tap_text "Test mode: report the car as stopped" 3 || true
+    sleep 2
+    [ "$found" = 1 ] && tap_text "report the car as stopped" 3
     sleep 3
     state=$(switch_state)
     if [ "$state" = true ]; then
@@ -809,8 +816,8 @@ show_test_switch() {
       mark "Switch set ON by the test script"
     fi
     LAST_WANT=true
+    sleep 4
   fi
-  sleep 3
   screenshot "$CUR_PHASE-switch"
   shell am force-stop "$OHU"
 }
@@ -1010,18 +1017,22 @@ case "$STAGE" in
       shell settings put global $k 0
     done
     online=0
+    warp_connect
     for w in 1 2 3; do
-      warp_connect
-      reset_guest_network
+      case $w in 2) reset_guest_wifi ;; 3) reset_guest_network ;; esac
       if wait_for_internet; then online=1; break; fi
-      log "no internet through WARP (try $w); reconnect"
-      warp-cli --accept-tos disconnect >/dev/null 2>&1 || true
-      sleep 5
+      log "no internet through WARP (try $w); runner: $(curl -s -o /dev/null -m 10 -w '%{http_code}' https://www.youtube.com)"
     done
     if [ "$online" != 1 ]; then
       log "no internet through WARP; use the runner's own connection"
+      warp-cli --accept-tos disconnect >/dev/null 2>&1 || true
+      sleep 5
       reset_guest_network
-      wait_for_internet || true
+      wait_for_internet && online=1
+    fi
+    if [ "$online" != 1 ]; then
+      log "the emulator has no internet, so YouTube cannot play; stopping here"
+      exit 1
     fi
     shell "curl -s https://www.cloudflare.com/cdn-cgi/trace" 2>/dev/null | grep -E '^(ip|warp|loc)=' | tee "$OUT/emulator-ip.txt"
     youtube_first_run || log "YouTube did not play on the phone with any client"

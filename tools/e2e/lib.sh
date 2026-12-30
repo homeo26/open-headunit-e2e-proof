@@ -66,7 +66,13 @@ tap_xy() { log "tap $1,$2"; shell input tap "$1" "$2"; }
 record_start() {
   local n=$1 secs=${2:-150}
   REC_MODE=emu
-  if a emu screenrecord start --size 540x1200 --bit-rate 2500000 --time-limit "$secs" "$OUT/$n.webm" 2>&1 | grep -q OK; then
+  # Setup segments record smaller and slower (REC_LIGHT=1): the encoder runs on the runner's two
+  # cores next to the emulator, and at full size it starves Android Auto's video.
+  local size=540x1200 rate=2500000 fps=""
+  [ "${REC_LIGHT:-0}" = 1 ] && { size=360x800; rate=900000; fps="--fps 10"; }
+  # shellcheck disable=SC2086
+  if a emu screenrecord start --size $size --bit-rate $rate $fps --time-limit "$secs" "$OUT/$n.webm" 2>&1 | grep -q OK ||
+     a emu screenrecord start --size $size --bit-rate $rate --time-limit "$secs" "$OUT/$n.webm" 2>&1 | grep -q OK; then
     date -u +%H:%M:%S.%3N > "$OUT/$n.start"
     log "recording $n with the emulator recorder (max ${secs}s)"
   else
@@ -225,7 +231,7 @@ mark() {
 seg_start() {
   [ -n "${REC_CUR:-}" ] && record_stop "$REC_CUR"
   REC_CUR=$1
-  record_start "$1" "${2:-175}"
+  REC_LIGHT=1 record_start "$1" "${2:-175}"
 }
 seg_stop() {
   [ -n "${REC_CUR:-}" ] && record_stop "$REC_CUR"
