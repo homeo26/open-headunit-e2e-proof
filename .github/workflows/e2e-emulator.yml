@@ -1,4 +1,5 @@
 name: E2E on Android emulator
+# Runs the report-stopped test mode end to end on an Android emulator (see tools/e2e/README.md).
 
 on:
   push:
