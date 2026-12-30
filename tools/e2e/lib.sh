@@ -67,6 +67,7 @@ record_start() {
   local n=$1 secs=${2:-150}
   REC_MODE=emu
   if a emu screenrecord start --size 540x1200 --bit-rate 2500000 --time-limit "$secs" "$OUT/$n.webm" 2>&1 | grep -q OK; then
+    date -u +%H:%M:%S.%3N > "$OUT/$n.start"
     log "recording $n with the emulator recorder (max ${secs}s)"
   else
     REC_MODE=device
@@ -80,7 +81,7 @@ record_stop() {
   local n=$1
   if [ "${REC_MODE:-device}" = emu ]; then
     a emu screenrecord stop >/dev/null 2>&1 || true
-    sleep 5
+    sleep 2
     log "saved recording $n ($(ls -la "$OUT/$n.webm" 2>&1 | awk '{print $5}') bytes)"
     return
   fi
@@ -211,4 +212,35 @@ tap_exact() {
   fi
   log "exact text not found: '$needle'"
   return 1
+}
+
+# Timeline captions for the evidence video: "<UTC time>\t<caption>" per line, per phase.
+mark() {
+  [ -n "${CUR_PHASE:-}" ] || return 0
+  printf '%s\t%s\n' "$(date -u +%H:%M:%S.%3N)" "$*" >> "$OUT/$CUR_PHASE-marks.tsv"
+  log "mark: $*"
+}
+
+# Recording in segments: the emulator recorder stops at 180 s.
+seg_start() {
+  [ -n "${REC_CUR:-}" ] && record_stop "$REC_CUR"
+  REC_CUR=$1
+  record_start "$1" "${2:-175}"
+}
+seg_stop() {
+  [ -n "${REC_CUR:-}" ] && record_stop "$REC_CUR"
+  REC_CUR=
+}
+
+# Centre of the node whose resource-id ends in ":id/NAME", from the last ui dump.
+find_rid() {
+  python3 "$HERE_LIB/find_rid.py" "$1" "${2:-$OUT/ui.xml}"
+}
+tap_rid() {
+  local xy
+  ui_dump
+  xy=$(find_rid "$1") || { log "no view with id $1"; return 1; }
+  log "tap view $1 at $xy"
+  # shellcheck disable=SC2086
+  shell input tap $xy
 }

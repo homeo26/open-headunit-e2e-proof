@@ -234,7 +234,7 @@ projecting() { a logcat -d 2>/dev/null | grep -qE 'Car connection state changed:
 accept_preflight() {
   local phase=$1 i tapped=0
   for i in $(seq 1 60); do
-    if projecting; then log "$phase: Android Auto is projecting"; sleep 10; return 0; fi
+    if projecting; then log "$phase: Android Auto is projecting"; mark "Android Auto is on the head unit screen"; sleep 10; return 0; fi
     if a logcat -d 2>/dev/null | grep -q 'Self Mode disconnected'; then
       log "$phase: the session ended before Android Auto projected"
       snapshot "$phase-dropped"
@@ -295,6 +295,7 @@ connect_aa() {
       [ -n "${LAST_WANT:-}" ] && set_test_mode "$LAST_WANT"
     fi
     logcat_clear
+    mark "Head unit connects to the phone's Android Auto (Self Mode)"
     open_self_mode
     for i in $(seq 1 20); do connected && break; sleep 3; done
     if connected && accept_preflight "$phase"; then return 0; fi
@@ -551,7 +552,7 @@ tap_car_app() {
     # shellcheck disable=SC2086
     shell "input motionevent DOWN $target; sleep 0.1; input motionevent UP $target"
     sleep 8
-    if $up_check; then log "'$needle' is open on the Android Auto screen"; return 0; fi
+    if $up_check; then log "'$needle' is open on the Android Auto screen"; mark "$needle opens on the head unit screen"; return 0; fi
   done
   log "'$needle' did not open"
   return 2
@@ -569,6 +570,7 @@ open_car_app() {
       gx=$((w * 4 / 100)); gy=$((h * 93 / 100))
     fi
     log "open the Android Auto app launcher at $gx,$gy"
+    mark "Android Auto app launcher"
     shell input tap "$gx" "$gy"
     for i in 1 2 3 4 5 6; do
       sleep 3
@@ -644,6 +646,7 @@ play_on_car() {
   display=$(yt_car_display)
   log "$phase: YouTube is on car display ${display:-not found}"
   [ -n "$display" ] || return 1
+  mark "Start a video in YouTube on the head unit screen"
   for comp in com.google.android.youtube.UrlActivity com.google.android.apps.youtube.app.watchwhile.MainActivity; do
     log "$phase: open vnd.youtube:$vid with $comp on display $display"
     shell "su 0 am start --display $display -n $YT/$comp -a android.intent.action.VIEW -d vnd.youtube:$vid" 2>&1 | tail -2 | tee -a "$OUT/$phase-play.log"
@@ -693,6 +696,7 @@ open_youtube_on_car() {
       [ -n "${LAST_WANT:-}" ] && set_test_mode "$LAST_WANT"
     fi
     connect_aa "$phase" || continue
+    [ "${SHOWCASE:-0}" = 1 ] && seg_start "$phase-b"
     sleep 8
     ocr_tap "Got it" && sleep 2
     if open_car_app "$phase" "YouTube" youtube_up; then
@@ -764,8 +768,63 @@ car_video_moving() {
 }
 
 # One phase: YouTube playing on the car screen, drive at 60 km/h for about 40 s, stop.
+# Open Headunit Test's own Settings screen on the head unit, searched for the switch. WANT "on"
+# turns it on by tapping the row; "show" only shows its state.
+switch_state() {
+  shell "su 0 cat /data/data/$OHU/shared_prefs/settings.xml" | grep -o 'report-stopped-next-connection" value="[a-z]*"' | grep -oE 'true|false'
+}
+
+show_test_switch() {
+  local want=$1 state
+  mark "Head unit app Open Headunit Test: Settings"
+  start_activity "$OHU/com.andrerinas.openheadunit.main.SettingsActivity" >/dev/null
+  sleep 5
+  if tap_rid settingsSearchButton; then
+    sleep 2
+    tap_rid settingsSearch || true
+    sleep 1
+    shell input text "test%smode"
+    sleep 3
+    if shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
+      shell input keyevent KEYCODE_BACK
+      sleep 2
+    fi
+  fi
+  screenshot "$CUR_PHASE-switch-found"
+  state=$(switch_state)
+  if [ "$state" = true ]; then
+    mark "Settings > Navigation > Test mode: report the car as stopped is ON"
+  else
+    mark "Settings > Navigation > Test mode: report the car as stopped is OFF"
+  fi
+  if [ "$want" = on ] && [ "$state" != true ]; then
+    tap_text "Test mode: report the car as stopped" 3 || true
+    sleep 3
+    state=$(switch_state)
+    if [ "$state" = true ]; then
+      mark "Switch turned ON in Settings, for the next connection only"
+    else
+      log "the Settings tap did not turn the switch on; set it directly"
+      set_test_mode true
+      mark "Switch set ON by the test script"
+    fi
+    LAST_WANT=true
+  fi
+  sleep 3
+  screenshot "$CUR_PHASE-switch"
+  shell am force-stop "$OHU"
+}
+
 youtube_phase() {
-  local phase=$1 k
+  local phase=$1 want=${2:-show} k
+  CUR_PHASE=$phase
+  : > "$OUT/$phase-marks.tsv"
+  if [ "${SHOWCASE:-0}" = 1 ]; then
+    seg_start "$phase-a"
+    show_test_switch "$want"
+  elif [ "$want" = on ]; then
+    set_test_mode true
+  fi
   for k in 1 2 3; do
     # Every phase starts YouTube fresh, as the first one does.
     shell am force-stop "$YT"
@@ -784,11 +843,14 @@ youtube_phase() {
     if car_video_moving "$phase-check$k-third"; then break; fi
     log "$phase: the video is not moving on the car screen; open YouTube again"
   done
+  mark "Video playing on the head unit screen, car parked (0 km/h)"
+  seg_stop
   sleep 2
   log "$phase before the drive: $(yt_state "$phase-0-parked")"
   aa_parking "$phase-0-parked"
   record_start "$phase" 100
   sleep 8
+  mark "Drive starts: the phone's GPS says 60 km/h"
   drive_start 60
   # No OCR while driving: on this 2-core runner it starves the emulator, and Open Headunit's
   # decoder then stalls and shows black until the next keyframe.
@@ -800,6 +862,7 @@ youtube_phase() {
   log "$phase 30 s into the drive: $(yt_state "$phase-2-driving")"
   sleep 12
   drive_stop
+  mark "Car stops: 0 km/h"
   sleep 8
   record_stop "$phase"
   log "$phase after the drive: $(yt_state "$phase-3-stopped")"
@@ -935,6 +998,7 @@ case "$STAGE" in
     run_reset
     ;;
   youtube)
+    SHOWCASE=1
     # Landscape head unit screen at 480p and 30 fps, which this software-rendered emulator can
     # keep up with while YouTube plays.
     export OHU_EXTRA_PREFS='<int name="screen-orientation" value="2" /><int name="resolutionId" value="1" /><int name="fps-limit" value="30" />'
@@ -975,8 +1039,8 @@ case "$STAGE" in
     set_test_mode false
     youtube_phase control
     log "TEST MODE: on for one connection, YouTube playing, drive at 60 km/h"
-    set_test_mode true
-    youtube_phase mode-on
+    set_test_mode false
+    youtube_phase mode-on on
     shell "su 0 cat /data/data/$OHU/shared_prefs/settings.xml" > "$OUT/settings-after-mode-on.xml" 2>&1 || true
     log "RESET: next connection, no change made, YouTube playing, drive at 60 km/h"
     shell am force-stop "$OHU"
