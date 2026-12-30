@@ -68,7 +68,7 @@ record_start() {
   REC_MODE=emu
   # Setup segments record smaller and slower (REC_LIGHT=1): the encoder runs on the runner's two
   # cores next to the emulator, and at full size it starves Android Auto's video.
-  local size=540x1200 rate=4000000 fps="--fps 30"
+  local size=720x1600 rate=4000000 fps="--fps 30"
   [ "${REC_LIGHT:-0}" = 1 ] && { rate=2500000; fps="--fps 15"; }
   # shellcheck disable=SC2086
   if a emu screenrecord start --size $size --bit-rate $rate $fps --time-limit "$secs" "$OUT/$n.webm" 2>&1 | grep -q OK ||
@@ -105,7 +105,20 @@ logcat_grep() { logcat_save "$2"; grep -E "$1" "$OUT/$2.log" | tail -30; }
 launch() { shell monkey -p "$1" -c android.intent.category.LAUNCHER 1 2>&1 | tee -a "$OUT/monkey.log" >/dev/null; }
 start_activity() { shell am start -n "$1" 2>&1 | tee -a "$OUT/am-start.log"; }
 
-swipe_up() { shell input swipe 540 1900 540 600 300; sleep 1; }
+# Screen size in the current orientation, "W H".
+screen_wh() { shell wm size | awk -F'[ x]' '/size/ {w=$(NF-1); h=$NF} END {print w, h}'; }
+
+# Swipe in fractions of the screen: x1 y1 x2 y2 (0..1) as seen in the current orientation.
+swipe_frac() {
+  local w h r
+  read -r w h < <(screen_wh)
+  r=$(shell "dumpsys input | grep -m1 -oE 'orientation=[0-9]'" | tr -dc 0-9)
+  case "$r" in 1|3) local t=$w; w=$h; h=$t ;; esac
+  shell input swipe "$(awk -v a="$1" -v b="$w" 'BEGIN{print int(a*b)}')" "$(awk -v a="$2" -v b="$h" 'BEGIN{print int(a*b)}')" \
+    "$(awk -v a="$3" -v b="$w" 'BEGIN{print int(a*b)}')" "$(awk -v a="$4" -v b="$h" 'BEGIN{print int(a*b)}')" "${5:-300}"
+}
+
+swipe_up() { swipe_frac 0.5 0.79 0.5 0.25; sleep 1; }
 
 # Scroll until NEEDLE appears, then tap it.
 scroll_tap() {

@@ -109,10 +109,11 @@ jobs:
           force-avd-creation: true
           disable-animations: false
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -memory 8192 -dns-server 1.1.1.1,1.0.0.1
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -memory 8192 -skin 720x1600 -dns-server 1.1.1.1,1.0.0.1
           script: |
             adb wait-for-device
             adb shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'
+            adb shell wm density 280
             bash tools/e2e/run.sh
 
       - name: Upload screenshots, recordings and logs

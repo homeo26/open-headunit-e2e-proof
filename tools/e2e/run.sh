@@ -249,7 +249,7 @@ accept_preflight() {
         tapped=1
       else
         # In landscape the welcome sheet is taller than the screen; scroll it to reach Continue.
-        shell input swipe 1200 800 1200 200 400
+        swipe_frac 0.5 0.74 0.5 0.19 400
         sleep 2
         tap_exact "Continue" && tapped=1
       fi
@@ -436,6 +436,18 @@ yt_state() {
 
 # Send the emulator's traffic through Cloudflare WARP (installed by the workflow): YouTube asks a
 # datacenter IP to sign in.
+# A new WARP registration, for a different exit address when YouTube's bot check flags this one.
+rotate_warp() {
+  command -v warp-cli >/dev/null || return 1
+  warp-cli --accept-tos disconnect >/dev/null 2>&1 || true
+  warp-cli --accept-tos registration delete >/dev/null 2>&1 || true
+  sleep 2
+  warp-cli --accept-tos registration new >/dev/null 2>&1 || true
+  warp_connect
+  reset_guest_wifi
+  wait_for_internet
+}
+
 warp_connect() {
   command -v warp-cli >/dev/null || { log "warp-cli not installed"; return 1; }
   local i
@@ -769,11 +781,16 @@ dismiss_car_notices() {
         sleep 6
         break
       fi
-      shell input swipe 1200 900 1200 250 600
+      swipe_frac 0.5 0.83 0.5 0.23 600
       sleep 2
     done
     screenshot "$n"
     python3 "$HERE/ocr.py" text "$OUT/$n.png" > "$OUT/$n-ocr.txt" 2>/dev/null || true
+  fi
+  if grep -qiE 'not ?a ?bot' "$OUT/$n-ocr.txt"; then
+    BOT_SEEN=1
+    log "YouTube asks this network to confirm it is not a bot"
+    if xy=$(ocr_xy_in "$OUT/$n-ocr.txt" "Cancel" exact); then shell input tap $xy; sleep 2; fi
   fi
   if xy=$(ocr_xy_in "$OUT/$n-ocr.txt" "OK" exact); then log "tap OK at $xy"; shell input tap $xy; sleep 2; fi
   if xy=$(ocr_xy_in "$OUT/$n-ocr.txt" "Got it"); then log "tap Got it at $xy"; shell input tap $xy; sleep 2; fi
@@ -860,13 +877,35 @@ youtube_phase() {
   elif [ "$want" = on ]; then
     set_test_mode true
   fi
+  local moving=0 b clients
   for k in 1 2 3; do
     # Every phase starts YouTube fresh, as the first one does.
     shell am force-stop "$YT"
+    BOT_SEEN=0
     open_youtube_on_car "$phase" || { snapshot "$phase-no-youtube"; logcat_save "$phase-logcat"; return 1; }
     sleep 6
     dismiss_car_notices
     if car_video_moving "$phase-check$k"; then break; fi
+    # YouTube's bot check: change the network address and the stream client, and open YouTube
+    # again from the Android Auto launcher, on the same connection.
+    clients="$(cat "$OUT/yt-client.txt" 2>/dev/null) TV_SABR ANDROID_VR_SABR VISIONOS_1_02 ANDROID_CREATOR TV_SIMPLY"
+    for b in 1 2 3 4; do
+      [ "$BOT_SEEN" = 1 ] || break
+      log "$phase: bot check, try $b with a new network address"
+      BOT_SEEN=0
+      rotate_warp || true
+      shell am force-stop "$YT"
+      set_morphe_pref morphe_spoof_video_streams_client_type "$(echo $clients | awk -v i="$b" '{print $i}')"
+      [ "${SHOWCASE:-0}" = 1 ] && seg_start "$phase-b"
+      if open_car_app "$phase" "YouTube" youtube_up; then
+        sleep 8
+        play_on_car "$phase" || true
+        sleep 6
+        dismiss_car_notices
+        if car_video_moving "$phase-check$k-bot$b"; then moving=1; break; fi
+      fi
+    done
+    [ "$moving" = 1 ] && break
     shell "cmd media_session dispatch play" >/dev/null 2>&1
     sleep 8
     dismiss_car_notices
@@ -891,6 +930,8 @@ youtube_phase() {
   # decoder then stalls and shows black until the next keyframe.
   sleep 12
   screenshot "$phase-driving"
+  shell "top -b -n 1 -m 15" > "$OUT/$phase-top-guest.txt" 2>&1 || true
+  top -b -n 1 | head -25 > "$OUT/$phase-top-host.txt" 2>&1 || true
   log "$phase 12 s into the drive: $(yt_state "$phase-1-driving")"
   sleep 15
   screenshot "$phase-driving2"
