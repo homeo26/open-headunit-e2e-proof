@@ -48,10 +48,19 @@ jobs:
       - name: Download the test APKs built for this run
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSETS_KEY: ${{ secrets.ASSETS_KEY }}
         run: |
           mkdir -p /tmp/apks
           gh release download e2e-assets --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir /tmp/apks --clobber
           gh release download e2e-assets --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir /tmp/apks --clobber
+          # Android Auto and the patched YouTube are Google's apps, so this public repo keeps them
+          # encrypted; the key is an Actions secret.
+          gh release download e2e-assets --repo "$GITHUB_REPOSITORY" --pattern '*.enc' --dir /tmp/apks --clobber || true
+          for f in /tmp/apks/*.enc; do
+            [ -e "$f" ] || continue
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ASSETS_KEY -in "$f" -out "${f%.enc}"
+            rm "$f"
+          done
           ls -la /tmp/apks
           sha256sum /tmp/apks/*
 
@@ -93,10 +102,13 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          # Public repos run on 4-core, 16 GB runners.
+          cores: 4
+          ram-size: 8192M
           force-avd-creation: true
           disable-animations: false
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -memory 4096 -dns-server 1.1.1.1,1.0.0.1
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -memory 8192 -dns-server 1.1.1.1,1.0.0.1
           script: |
             adb wait-for-device
             adb shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'

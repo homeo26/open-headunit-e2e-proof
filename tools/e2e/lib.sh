@@ -68,8 +68,8 @@ record_start() {
   REC_MODE=emu
   # Setup segments record smaller and slower (REC_LIGHT=1): the encoder runs on the runner's two
   # cores next to the emulator, and at full size it starves Android Auto's video.
-  local size=540x1200 rate=2500000 fps=""
-  [ "${REC_LIGHT:-0}" = 1 ] && { size=360x800; rate=900000; fps="--fps 10"; }
+  local size=540x1200 rate=4000000 fps="--fps 30"
+  [ "${REC_LIGHT:-0}" = 1 ] && { rate=2500000; fps="--fps 15"; }
   # shellcheck disable=SC2086
   if a emu screenrecord start --size $size --bit-rate $rate $fps --time-limit "$secs" "$OUT/$n.webm" 2>&1 | grep -q OK ||
      a emu screenrecord start --size $size --bit-rate $rate --time-limit "$secs" "$OUT/$n.webm" 2>&1 | grep -q OK; then

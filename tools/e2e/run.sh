@@ -396,6 +396,21 @@ MG=app.morphe.android.gms
 # Big Buck Bunny, the Blender Foundation's Creative Commons short film, in its plain upload.
 YT_VIDEO=${YT_VIDEO:-https://www.youtube.com/watch?v=YE7VzlLtp-4}
 
+# Apps the test never uses, which update, sync and render in the background and take CPU from
+# Android Auto's video encoder.
+quiet_background_apps() {
+  local p
+  for p in com.android.vending com.google.android.apps.messaging com.google.android.apps.photos \
+           com.google.android.gm com.google.android.calendar com.google.android.apps.youtube.music \
+           com.google.android.apps.docs com.google.android.apps.wellbeing com.android.chrome \
+           com.google.android.apps.podcasts com.google.android.apps.magazines \
+           com.google.android.apps.subscriptions.red com.google.android.contacts; do
+    shell "pm disable-user --user 0 $p" >/dev/null 2>&1 || true
+  done
+  shell "settings put global package_verifier_enable 0; settings put global auto_update_apps 0" >/dev/null 2>&1 || true
+  log "background apps disabled"
+}
+
 install_youtube() {
   log "install Morphe MicroG and Morphe-patched YouTube"
   a install -r -g "$APK_DIR/MicroG.apk" 2>&1 | tail -1 | tee "$OUT/youtube-install.log"
@@ -790,10 +805,23 @@ show_test_switch() {
   mark "Head unit: Open Headunit Test > Settings, searched for the test mode switch"
   # The app's own way to land on one row (SettingsActivity.EXTRA_SEARCH_QUERY).
   shell "am start -n $OHU/com.andrerinas.openheadunit.main.SettingsActivity --es extra_search_query 'Test mode'" >> "$OUT/am-start.log" 2>&1
-  for i in $(seq 1 12); do
+  for i in $(seq 1 6); do
     sleep 3
     if has_text "report the car as stopped"; then found=1; break; fi
   done
+  if [ "$found" != 1 ]; then
+    # The search extra can be consumed by a recreate before the header exists; type it instead.
+    log "Settings opened without the search; type it"
+    tap_rid settingsSearch || tap_rid settingsSearchButton || true
+    sleep 2
+    shell input text "Test%smode"
+    sleep 3
+    shell "dumpsys input_method" 2>/dev/null | grep -q 'mInputShown=true' && { shell input keyevent KEYCODE_BACK; sleep 2; }
+    for i in $(seq 1 6); do
+      if has_text "report the car as stopped"; then found=1; break; fi
+      sleep 3
+    done
+  fi
   screenshot "$CUR_PHASE-switch-found"
   a logcat -d -v time > "$OUT/$CUR_PHASE-settings-logcat.log" 2>&1 || true
   [ "$found" = 1 ] || log "the switch row did not show in Settings"
@@ -1011,6 +1039,7 @@ case "$STAGE" in
     export OHU_EXTRA_PREFS='<int name="screen-orientation" value="2" /><int name="resolutionId" value="1" /><int name="fps-limit" value="30" />'
     install_all || { log "Android Auto install failed"; logcat_save install-failed-logcat; exit 1; }
     install_youtube
+    quiet_background_apps
     aa_setup_wizard
     configure_aa
     for k in window_animation_scale transition_animation_scale animator_duration_scale; do
