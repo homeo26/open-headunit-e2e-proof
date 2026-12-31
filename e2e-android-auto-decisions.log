@@ -1,0 +1,27 @@
+== 1. Switch off
+13:37:58     PARKING_STATE dump  speed state CAR_PARKED, gear -1, parked true
+13:38:09.054 DriveSim           START speed=60 km/h bearing=90.0
+13:38:10.895 GH.FusedParkingLD  Location manager parking state changed from CAR_PARKED to CAR_MOVING
+13:38:11.208 GH.FusedParkingLD  Fused parking state changed to false
+13:38:11.211 GH.ParkedAppMgr    Stopping YouTube. Showing dashboard instead
+13:38:50.034 DriveSim           STOP
+13:39:00     PARKING_STATE dump  speed state CAR_PARKED, gear -1, parked true
+
+== 2. Switch on
+13:40:24.221 OPENHU             [ServiceDiscovery] Report-stopped test mode: announcing CAR_SPEED, GEAR and PARKING_BRAKE for this connection
+13:40:24.693 OPENHU             Report-stopped test mode: sending stopped state for CAR_SPEED
+13:40:24.715 OPENHU             Report-stopped test mode: sending stopped state for GEAR
+13:40:24.767 OPENHU             Report-stopped test mode: sending stopped state for PARKING_BRAKE
+13:42:26     PARKING_STATE dump  speed state CAR_PARKED, gear 101 (Park), parked true
+13:42:35.327 DriveSim           START speed=60 km/h bearing=90.0
+13:43:22.284 DriveSim           STOP
+13:43:34     PARKING_STATE dump  speed state CAR_PARKED, gear 101 (Park), parked true
+
+== 3. Next connection (the switch turned itself off)
+13:46:14     PARKING_STATE dump  speed state CAR_PARKED, gear 101 (Park), parked true
+13:46:23.491 DriveSim           START speed=60 km/h bearing=90.0
+13:46:24.613 GH.FusedParkingLD  Location manager parking state changed from CAR_PARKED to CAR_MOVING
+13:46:25.346 GH.FusedParkingLD  Fused parking state changed to false
+13:46:25.346 GH.ParkedAppMgr    Stopping YouTube. Showing dashboard instead
+13:47:06.516 DriveSim           STOP
+13:47:16     PARKING_STATE dump  speed state CAR_PARKED, gear 101 (Park), parked true
